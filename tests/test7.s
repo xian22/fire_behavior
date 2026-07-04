@@ -24,7 +24,7 @@ test7p5=1 # Check Max latent heat flux
 #
 
 file_wrf=./test7/test_solution.txt
-file_exe=../install/bin/fire_behavior.exe
+file_exe=${1:-../install/bin/fire_behavior.exe}
 file_output=test7_output.txt
 
 cp ./test7/wrf.nc .
