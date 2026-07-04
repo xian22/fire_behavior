@@ -2,12 +2,12 @@ cmake_minimum_required(VERSION 3.20)
 enable_testing()
 
 add_test(NAME test7
-         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test7.s
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test7.s $<TARGET_FILE:fire_behavior.exe>
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
 add_test(NAME test8
-         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test8.s
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test8.s $<TARGET_FILE:fire_behavior.exe>
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
