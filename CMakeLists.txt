@@ -89,6 +89,7 @@ list(APPEND _driver_files driver/advance_mod.F90
 # configure fire behavior library
 add_library(firelib STATIC ${_state_files} ${_share_files} ${_io_files} ${_wrffire_physics} ${_driver_files})
 target_include_directories(firelib PUBLIC ${NetCDF_INCLUDE_DIRS})
+target_include_directories(firelib PUBLIC $<BUILD_INTERFACE:${CMAKE_Fortran_MODULE_DIRECTORY}>)
 target_link_libraries(firelib PUBLIC $<BUILD_INTERFACE:${NetCDF_LIBRARIES}>)
 
 # configure fire behavior executable
