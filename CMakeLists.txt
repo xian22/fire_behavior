@@ -119,6 +119,9 @@ set_target_properties(
                       PROPERTIES
                         Fortran_FORMAT           FREE
                       )
+# Expose firelib's Fortran module directory so dependent targets in a
+# superproject (e.g. the JEDI bundle) can `use` its modules.
+target_include_directories(firelib PUBLIC $<BUILD_INTERFACE:${CMAKE_Fortran_MODULE_DIRECTORY}>)
 
 # configure fire behavior executable
 add_executable(fire_behavior.exe driver/fire_behavior.F90)
