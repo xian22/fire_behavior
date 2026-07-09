@@ -11,6 +11,11 @@ add_test(NAME test8
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+add_test(NAME test9
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test9.s $<TARGET_FILE:fire_behavior.exe>
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
 if(NUOPC)
   add_test(NAME test7esmf
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test7esmf.s

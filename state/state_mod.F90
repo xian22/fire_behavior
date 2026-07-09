@@ -7,7 +7,8 @@
     use geogrid_mod, only : geogrid_t
     use ignition_line_mod, only : ignition_line_t
     use namelist_mod, only : namelist_t
-    use netcdf_mod, only : Create_netcdf_file, Add_netcdf_dim, Add_netcdf_var
+    use netcdf_mod, only : Create_netcdf_file, Add_netcdf_dim, Add_netcdf_var, Add_netcdf_global_att, &
+        Get_netcdf_var, Get_netcdf_att, Is_netcdf_var_present
     use proj_lc_mod, only : proj_lc_t
     use ros_mod, only : ros_t
     use stderrout_mod, only : Stop_simulation, Print_message
@@ -102,6 +103,7 @@
       procedure :: Interpolate_vars_atm_to_fire => Interpolate_vars_atm_to_fire
       procedure, public :: Interpolate_profile => Interpolate_profile
       procedure, public :: Print => Print_domain ! private
+      procedure, public :: Read_state => Read_state
       procedure, public :: Save_state => Save_state
     end type state_fire_t
 
@@ -291,6 +293,10 @@
       allocate (this%fire_rain_old(this%ifms:this%ifme, this%jfms:this%jfme))
       allocate (this%fire_t2_old(this%ifms:this%ifme, this%jfms:this%jfme))
       allocate (this%fire_q2_old(this%ifms:this%ifme, this%jfms:this%jfme))
+      this%fire_psfc_old = 0.0
+      this%fire_rain_old = 0.0
+      this%fire_t2_old = 0.0
+      this%fire_q2_old = 0.0
 
       this%dt = config_flags%dt
 
@@ -653,7 +659,101 @@
       call Add_netcdf_var (file_output, ['nx', 'ny'], 'lfn', this%lfn(1:this%nx, 1:this%ny))
       call Add_netcdf_var (file_output, ['nx', 'ny'], 'nfuel_cat', this%nfuel_cat(1:this%nx, 1:this%ny))
 
+        ! Prognostic fields and time bookkeeping needed to warm start a run
+      call Add_netcdf_var (file_output, ['nx', 'ny'], 'tign_g', this%tign_g(1:this%nx, 1:this%ny))
+      call Add_netcdf_var (file_output, ['nx', 'ny'], 'lfn_hist', this%lfn_hist(1:this%nx, 1:this%ny))
+      call Add_netcdf_var (file_output, ['nx', 'ny'], 'fire_psfc_old', this%fire_psfc_old(1:this%nx, 1:this%ny))
+      call Add_netcdf_var (file_output, ['nx', 'ny'], 'fire_rain_old', this%fire_rain_old(1:this%nx, 1:this%ny))
+      call Add_netcdf_var (file_output, ['nx', 'ny'], 'fire_t2_old', this%fire_t2_old(1:this%nx, 1:this%ny))
+      call Add_netcdf_var (file_output, ['nx', 'ny'], 'fire_q2_old', this%fire_q2_old(1:this%nx, 1:this%ny))
+      call Add_netcdf_global_att (file_output, 'simulation_start', this%datetime_start%datetime)
+      call Add_netcdf_global_att (file_output, 'elapsed_seconds', real (this%itimestep) * this%dt)
+
     end subroutine Save_state
+
+    subroutine Read_state (this, config_flags, file_name)
+
+      implicit none
+
+      class (state_fire_t), intent (in out) :: this
+      type (namelist_t), intent (in) :: config_flags
+      character (len = *), intent (in) :: file_name
+
+      character (len = 19) :: simulation_start
+      real :: elapsed_seconds
+      integer :: n_steps
+
+
+        ! Time bookkeeping: the namelist start time must be the original
+        ! simulation start so that ignition clocks remain consistent; the
+        ! current time is restored from the elapsed time in the file
+      call Get_netcdf_att (file_name, 'global', 'simulation_start', simulation_start)
+      if (simulation_start /= this%datetime_start%datetime) then
+        call Stop_simulation ('Restart file simulation_start ' // simulation_start // &
+            ' does not match the namelist start time ' // this%datetime_start%datetime)
+      end if
+
+      call Get_netcdf_att (file_name, 'global', 'elapsed_seconds', elapsed_seconds)
+      n_steps = nint (elapsed_seconds / this%dt)
+      if (abs (real (n_steps) * this%dt - elapsed_seconds) > 1.0e-4) then
+        call Stop_simulation ('Restart file elapsed_seconds is not a multiple of the time step')
+      end if
+
+      this%itimestep = n_steps
+      this%datetime_now = this%datetime_start
+      call this%datetime_now%Add_seconds (elapsed_seconds)
+
+      this%datetime_next_output = this%datetime_now
+      call this%datetime_next_output%Add_seconds (config_flags%interval_output)
+      this%datetime_next_atm_update = this%datetime_now
+
+        ! Prognostic fields (required)
+      call Read_state_var (file_name, 'lfn', this%lfn(1:this%nx, 1:this%ny), required = .true.)
+      call Read_state_var (file_name, 'tign_g', this%tign_g(1:this%nx, 1:this%ny), required = .true.)
+      call Read_state_var (file_name, 'fuel_frac', this%fuel_frac(1:this%nx, 1:this%ny), required = .true.)
+      call Read_state_var (file_name, 'fmc_g', this%fmc_g(1:this%nx, 1:this%ny), required = .true.)
+
+        ! Optional fields (warn and keep the cold-start values if missing)
+      call Read_state_var (file_name, 'lfn_hist', this%lfn_hist(1:this%nx, 1:this%ny), required = .false.)
+      call Read_state_var (file_name, 'fire_area', this%fire_area(1:this%nx, 1:this%ny), required = .false.)
+      call Read_state_var (file_name, 'uf', this%uf(1:this%nx, 1:this%ny), required = .false.)
+      call Read_state_var (file_name, 'vf', this%vf(1:this%nx, 1:this%ny), required = .false.)
+      call Read_state_var (file_name, 'fire_psfc_old', this%fire_psfc_old(1:this%nx, 1:this%ny), required = .false.)
+      call Read_state_var (file_name, 'fire_rain_old', this%fire_rain_old(1:this%nx, 1:this%ny), required = .false.)
+      call Read_state_var (file_name, 'fire_t2_old', this%fire_t2_old(1:this%nx, 1:this%ny), required = .false.)
+      call Read_state_var (file_name, 'fire_q2_old', this%fire_q2_old(1:this%nx, 1:this%ny), required = .false.)
+
+      call Print_message ('Warm start: fire state read from ' // trim (file_name))
+
+    end subroutine Read_state
+
+    subroutine Read_state_var (file_name, var_name, dest, required)
+
+      implicit none
+
+      character (len = *), intent (in) :: file_name, var_name
+      real, dimension (:, :), intent (in out) :: dest
+      logical, intent (in) :: required
+
+      real, dimension (:, :), allocatable :: var2d
+
+
+      if (.not. Is_netcdf_var_present (file_name, var_name)) then
+        if (required) then
+          call Stop_simulation ('Variable ' // var_name // ' missing from restart file ' // trim (file_name))
+        else
+          call Print_message ('Warm start: optional variable ' // var_name // ' not in restart file, keeping cold-start value')
+          return
+        end if
+      end if
+
+      call Get_netcdf_var (file_name, var_name, var2d)
+      if (size (var2d, 1) /= size (dest, 1) .or. size (var2d, 2) /= size (dest, 2)) then
+        call Stop_simulation ('Variable ' // var_name // ' in restart file has wrong dimensions')
+      end if
+      dest = var2d
+
+    end subroutine Read_state_var
 
   end module state_mod
 

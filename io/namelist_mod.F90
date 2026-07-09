@@ -22,6 +22,9 @@
       real :: fire_atm_feedback = 1.0         ! "the heat fluxes to the atmosphere are multiplied by this" "1"
       logical :: fire_is_real_perim = .false. ! .false. = point/line ignition, .true. = observed perimeter"
 
+      logical :: fire_restart = .false.       ! .true. = warm start from a previously saved fire state
+      character (len = 256) :: fire_restart_file = 'fire_restart.nc' ! file with the saved fire state
+
       integer :: fire_upwinding = 9           ! "upwind normal spread: 1=standard, 2=godunov, 3=eno, 4=sethian, 5=2nd-order,
                                               ! 6=WENO3, 7=WENO5, 8=hybrid WENO3/ENO1, 9=hybrid WENO5/ENO1" "1"
       real :: fire_viscosity = 0.4            ! artificial viscosity in level set method farm from near-front region
@@ -173,6 +176,8 @@
       real :: fmoist_dt = 600                 ! "moisture model time step" "s"
       real :: fire_wind_height = 6.096        ! "height of uah,vah wind in fire spread formula" "m"
       logical :: fire_is_real_perim = .false. ! .false. = point/line ignition, .true. = observed perimeter"
+      logical :: fire_restart = .false.       ! "warm start from a previously saved fire state"
+      character (len = 256) :: fire_restart_file = 'fire_restart.nc' ! "file with the saved fire state"
       real :: frac_fburnt_to_smoke = 0.02     ! "parts per unit of burned fuel becoming smoke " "g_smoke/kg_air"
       real :: fuelmc_g = 0.08                 ! Fuel moisture content ground (Dead FMC)
       real :: fuelmc_g_live = 0.30            ! Fuel moisture content ground (Live FMC). 30% Completely cured, treat as dead fuel
@@ -216,7 +221,7 @@
           fire_lsm_reinit_iter, fire_upwinding_reinit, fire_lsm_band_ngp, fire_lsm_zcoupling, fire_lsm_zcoupling_ref, &
           fire_viscosity_bg, fire_viscosity_band, fire_viscosity_ngp, fmoist_run, &
           fmoist_freq, fmoist_dt, &
-          fire_wind_height, fire_is_real_perim, frac_fburnt_to_smoke, fuelmc_g, &
+          fire_wind_height, fire_is_real_perim, fire_restart, fire_restart_file, frac_fburnt_to_smoke, fuelmc_g, &
           fuelmc_g_live, fuelmc_c, &
             ! objects
           fuel_opt, ros_opt, fmc_opt, &
@@ -271,6 +276,8 @@
       this%fmoist_dt = fmoist_dt
       this%fire_wind_height = fire_wind_height
       this%fire_is_real_perim = fire_is_real_perim
+      this%fire_restart = fire_restart
+      this%fire_restart_file = fire_restart_file
       this%frac_fburnt_to_smoke = frac_fburnt_to_smoke
       this%fuelmc_g = fuelmc_g
       this%fuelmc_g_live = fuelmc_g_live

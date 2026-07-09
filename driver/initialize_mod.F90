@@ -53,6 +53,12 @@
       if (DEBUG_LOCAL) call Print_message ('  Initializing state')
       call grid%Initialization (config_flags, geogrid)
 
+        ! Warm start: restore the prognostic fire state and clock before the
+        ! atmospheric update (which keys off the current time)
+      if (config_flags%fire_restart) then
+        call grid%Read_state (config_flags, trim (config_flags%fire_restart_file))
+      end if
+
         ! Atmosphere to Fire
       if (present (wrf)) then
         if (DEBUG_LOCAL) call Print_message ('  Initializing atmospheric state')

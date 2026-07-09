@@ -7,12 +7,17 @@
     private
 
     public :: Get_netcdf_var, Get_netcdf_att, Get_netcdf_dim, Create_netcdf_file, Add_netcdf_dim, Add_netcdf_var, &
-       Is_netcdf_file_present, Is_netcdf_var_present
+       Add_netcdf_global_att, Is_netcdf_file_present, Is_netcdf_var_present
 
     interface Add_netcdf_var
       module procedure Add_netcdf_var_real32_2d
       module procedure Add_netcdf_var_real32_3d
     end interface Add_netcdf_var
+
+    interface Add_netcdf_global_att
+      module procedure Add_netcdf_global_att_char
+      module procedure Add_netcdf_global_att_real32
+    end interface Add_netcdf_global_att
 
     interface Get_netcdf_var
       module procedure Get_netcdf_var_char_1d
@@ -23,11 +28,103 @@
     end interface Get_netcdf_var
 
     interface Get_netcdf_att
+      module procedure Get_netcdf_att_char
       module procedure Get_netcdf_att_int32
       module procedure Get_netcdf_att_real32
     end interface Get_netcdf_att
 
   contains
+
+    subroutine Add_netcdf_global_att_char (file_name, att_name, att_value)
+
+      use netcdf
+
+      implicit none
+
+      character (len = *), intent (in) :: file_name, att_name, att_value
+
+      integer :: ncidout, status
+
+
+      status = nf90_open (trim (file_name), NF90_WRITE, ncidout)
+      call Check_status (status)
+
+      status = nf90_redef (ncidout)
+      call Check_status (status)
+
+      status = nf90_put_att (ncidout, NF90_GLOBAL, att_name, att_value)
+      call Check_status (status)
+
+      status = nf90_enddef (ncidout)
+      call Check_status (status)
+
+      status = nf90_close (ncidout)
+      call Check_status (status)
+
+    end subroutine Add_netcdf_global_att_char
+
+    subroutine Add_netcdf_global_att_real32 (file_name, att_name, att_value)
+
+      use netcdf
+
+      use, intrinsic :: iso_fortran_env, only : REAL32
+
+      implicit none
+
+      character (len = *), intent (in) :: file_name, att_name
+      real (kind = REAL32), intent (in) :: att_value
+
+      integer :: ncidout, status
+
+
+      status = nf90_open (trim (file_name), NF90_WRITE, ncidout)
+      call Check_status (status)
+
+      status = nf90_redef (ncidout)
+      call Check_status (status)
+
+      status = nf90_put_att (ncidout, NF90_GLOBAL, att_name, att_value)
+      call Check_status (status)
+
+      status = nf90_enddef (ncidout)
+      call Check_status (status)
+
+      status = nf90_close (ncidout)
+      call Check_status (status)
+
+    end subroutine Add_netcdf_global_att_real32
+
+    subroutine Get_netcdf_att_char (file_name, var_name, att_name, att_value)
+
+      use netcdf
+
+      implicit none
+
+      character (len = *), intent (in) :: file_name, var_name, att_name
+      character (len = *), intent (out) :: att_value
+
+      integer :: status, ncid, varid
+
+
+      status = nf90_open (trim (file_name), NF90_NOWRITE, ncid)
+      call Check_status (status)
+
+      att_value = ''
+      if (var_name == 'global') then
+        status = nf90_get_att (ncid, NF90_GLOBAL, att_name, att_value)
+        call Check_status (status)
+      else
+        status = nf90_inq_varid (ncid, var_name, varid)
+        call Check_status (status)
+
+        status = nf90_get_att (ncid, varid, att_name, att_value)
+        call Check_status (status)
+      end if
+
+      status = nf90_close (ncid)
+      call Check_status (status)
+
+    end subroutine Get_netcdf_att_char
 
     subroutine Add_netcdf_dim (file_name, name_dim, val_dim)
 
