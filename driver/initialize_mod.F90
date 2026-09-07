@@ -108,7 +108,21 @@
         call grid%Initialization (config_flags)
       end if
 
+        ! Warm start: restore the saved fire state and clock between
+        ! Initialization and Init_fire_components. It has to sit here --
+        ! Init_fire_components extrapolates lfn and tign_g into the halos and
+        ! derives the rate-of-spread parameters from fmc_g, so restoring after
+        ! it would leave halos and ROS parameters built from cold-start values.
+      if (config_flags%fire_restart) then
+        call grid%Read_state (config_flags, trim (config_flags%fire_restart_file))
+      end if
+
       call Init_fire_components (grid, config_flags)
+
+        ! The moisture model only exists once Init_fire_components has run
+      if (config_flags%fire_restart) then
+        call grid%Read_state_fmc (config_flags, trim (config_flags%fire_restart_file))
+      end if
 
       if (present (wrf)) then
         if (DEBUG_LOCAL) call Print_message ('    Initializing atmospheric state')
@@ -183,7 +197,16 @@
           truelat2 = truelat2, stand_lon = stand_lon, dx = dx, dy = dy, sr_x = sr_x, sr_y = sr_y, &
           nfuel_cat = nfuel_cat, zsf = zsf, dzdxf = dzdxf, dzdyf = dzdyf)
 
+        ! Warm start: see the note in Init_fire_state
+      if (config_flags%fire_restart) then
+        call state%Read_state (config_flags, trim (config_flags%fire_restart_file))
+      end if
+
       call Init_fire_components (state, config_flags)
+
+      if (config_flags%fire_restart) then
+        call state%Read_state_fmc (config_flags, trim (config_flags%fire_restart_file))
+      end if
 
       if (DEBUG_LOCAL) call Print_message ('  Leaving subroutine Init_fire_state_within_wrf...')
 

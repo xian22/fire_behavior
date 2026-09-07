@@ -46,6 +46,9 @@
       real :: fire_atm_feedback = 1.0         ! "the heat fluxes to the atmosphere are multiplied by this" "1"
       logical :: fire_is_real_perim = .false. ! .false. = point/line ignition, .true. = observed perimeter"
 
+      logical :: fire_restart = .false.       ! .true. = warm start from a previously saved fire state
+      character (len = 256) :: fire_restart_file = 'fire_restart.nc' ! file holding the saved fire state
+
       integer :: fire_upwinding = 9           ! "Numerical method for normal spread: 1=standard, 2=godunov, 3=eno, 4=sethian, 5=2nd-order,
                                               ! 6=WENO3, 7=WENO5, 8=hybrid WENO3/ENO1, 9=hybrid WENO5/ENO1" "1"
       real :: fire_viscosity = 0.4            ! artificial viscosity in level set method farm from near-front region
@@ -208,6 +211,8 @@
       call Broadcast_real (this%fmoist_dt)
       call Broadcast_real (this%fire_wind_height)
       call Broadcast_logical (this%fire_is_real_perim)
+      call Broadcast_logical (this%fire_restart)
+      call Broadcast_char (this%fire_restart_file)
       call Broadcast_real (this%frac_fburnt_to_smoke)
       call Broadcast_real (this%fuelmc_g)
       call Broadcast_real (this%fuelmc_g_live)
@@ -352,6 +357,21 @@
 
       end subroutine Broadcast_logical
 
+      subroutine Broadcast_char (val)
+
+        implicit none
+
+        character (len = *), intent(in out) :: val
+
+        integer :: ierr
+
+        call Mpi_bcast (val, len (val), MPI_CHARACTER, 0, mpi_comm_cfbm_f08, ierr)
+
+        if (ierr /= MPI_SUCCESS) &
+            call Stop_simulation ('Error broadcasting character value')
+
+      end subroutine Broadcast_char
+
       subroutine Broadcast_real (val)
 
         implicit none
@@ -461,7 +481,8 @@
           fuel_opt, ros_opt, fmc_opt, emis_opt, fmoist_freq
       real :: fire_atm_feedback, fire_viscosity, fire_lsm_zcoupling_ref, fire_viscosity_bg, fire_viscosity_band, &
           fmoist_dt, fire_wind_height, frac_fburnt_to_smoke, fuelmc_g, fuelmc_g_live, fuelmc_c, reinit_pseudot_coef
-      logical :: fire_lsm_reinit, fire_lsm_zcoupling, fmoist_run, fire_is_real_perim
+      logical :: fire_lsm_reinit, fire_lsm_zcoupling, fmoist_run, fire_is_real_perim, fire_restart
+      character (len = 256) :: fire_restart_file
 
         ! ignitions
       integer :: fire_num_ignitions
@@ -480,6 +501,7 @@
           fast_dist_reinit_opt, fast_dist_reinit_freq, fire_lsm_reinit_iter, fire_upwinding_reinit, &
           fire_lsm_band_ngp, fire_lsm_zcoupling, fire_lsm_zcoupling_ref, fire_viscosity_bg, fire_viscosity_band, &
           fire_viscosity_ngp, fmoist_run, fmoist_freq, fmoist_dt, fire_wind_height, fire_is_real_perim, &
+          fire_restart, fire_restart_file, &
           frac_fburnt_to_smoke, fuelmc_g, fuelmc_g_live, fuelmc_c, ideal_opt, devel_opt, fuel_opt, ros_opt, fmc_opt, emis_opt, &
           wind_vinterp_opt, hinterp_opt, reinit_pseudot_coef, &
             ! Ignitions
@@ -526,6 +548,8 @@
       fmoist_dt = this%fmoist_dt
       fire_wind_height = this%fire_wind_height
       fire_is_real_perim = this%fire_is_real_perim
+      fire_restart = this%fire_restart
+      fire_restart_file = this%fire_restart_file
       frac_fburnt_to_smoke = this%frac_fburnt_to_smoke
       fuelmc_g = this%fuelmc_g
       fuelmc_g_live = this%fuelmc_g_live
@@ -622,6 +646,8 @@
       this%fmoist_dt = fmoist_dt
       this%fire_wind_height = fire_wind_height
       this%fire_is_real_perim = fire_is_real_perim
+      this%fire_restart = fire_restart
+      this%fire_restart_file = fire_restart_file
       this%frac_fburnt_to_smoke = frac_fburnt_to_smoke
       this%fuelmc_g = fuelmc_g
       this%fuelmc_g_live = fuelmc_g_live

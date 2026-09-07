@@ -1,7 +1,7 @@
   module netcdf_mod
 
     use stderrout_mod, only : Stop_simulation, Print_message
-    use mpi_mod, only : Gather_var2d
+    use mpi_mod, only : Gather_var2d, Scatter_var2d
 
     implicit none
 
@@ -9,7 +9,8 @@
 
     character (len = 2), parameter :: NAME_DIM_X = 'nx', NAME_DIM_Y = 'ny'
     public :: Get_netcdf_var, Get_netcdf_att, Get_netcdf_dim, Create_netcdf_file, Add_netcdf_dim, Add_netcdf_var, &
-       Is_netcdf_file_present, Is_netcdf_var_present, Add_netcdf_var_mpi, NAME_DIM_X, NAME_DIM_Y
+       Is_netcdf_file_present, Is_netcdf_var_present, Add_netcdf_var_mpi, Add_netcdf_global_att, Get_netcdf_var_mpi, &
+       NAME_DIM_X, NAME_DIM_Y
 
     interface Add_netcdf_var
       module procedure Add_netcdf_var_real32_2d
@@ -20,6 +21,16 @@
       module procedure Add_netcdf_var_real32_2d_mpi
     end interface Add_netcdf_var_mpi
 
+    interface Get_netcdf_var_mpi
+      module procedure Get_netcdf_var_real32_2d_mpi
+    end interface Get_netcdf_var_mpi
+
+    interface Add_netcdf_global_att
+      module procedure Add_netcdf_global_att_char
+      module procedure Add_netcdf_global_att_int32
+      module procedure Add_netcdf_global_att_real32
+    end interface Add_netcdf_global_att
+
     interface Get_netcdf_var
       module procedure Get_netcdf_var_char_1d
       module procedure Get_netcdf_var_int32_3d
@@ -29,6 +40,7 @@
     end interface Get_netcdf_var
 
     interface Get_netcdf_att
+      module procedure Get_netcdf_att_char
       module procedure Get_netcdf_att_int32
       module procedure Get_netcdf_att_real32
     end interface Get_netcdf_att
@@ -147,6 +159,96 @@
 
     end subroutine Add_netcdf_var_real32_2d_mpi
 
+    subroutine Add_netcdf_global_att_char (file_name, att_name, att_value)
+
+      use netcdf
+
+      implicit none
+
+      character (len = *), intent (in) :: file_name, att_name, att_value
+
+      integer :: ncidout, status
+
+
+      status = nf90_open (trim (file_name), NF90_WRITE, ncidout)
+      call Check_status (status)
+
+      status = nf90_redef (ncidout)
+      call Check_status (status)
+
+      status = nf90_put_att (ncidout, NF90_GLOBAL, att_name, att_value)
+      call Check_status (status)
+
+      status = nf90_enddef (ncidout)
+      call Check_status (status)
+
+      status = nf90_close (ncidout)
+      call Check_status (status)
+
+    end subroutine Add_netcdf_global_att_char
+
+    subroutine Add_netcdf_global_att_int32 (file_name, att_name, att_value)
+
+      use netcdf
+
+      use, intrinsic :: iso_fortran_env, only : INT32
+
+      implicit none
+
+      character (len = *), intent (in) :: file_name, att_name
+      integer (kind = INT32), intent (in) :: att_value
+
+      integer :: ncidout, status
+
+
+      status = nf90_open (trim (file_name), NF90_WRITE, ncidout)
+      call Check_status (status)
+
+      status = nf90_redef (ncidout)
+      call Check_status (status)
+
+      status = nf90_put_att (ncidout, NF90_GLOBAL, att_name, att_value)
+      call Check_status (status)
+
+      status = nf90_enddef (ncidout)
+      call Check_status (status)
+
+      status = nf90_close (ncidout)
+      call Check_status (status)
+
+    end subroutine Add_netcdf_global_att_int32
+
+    subroutine Add_netcdf_global_att_real32 (file_name, att_name, att_value)
+
+      use netcdf
+
+      use, intrinsic :: iso_fortran_env, only : REAL32
+
+      implicit none
+
+      character (len = *), intent (in) :: file_name, att_name
+      real (kind = REAL32), intent (in) :: att_value
+
+      integer :: ncidout, status
+
+
+      status = nf90_open (trim (file_name), NF90_WRITE, ncidout)
+      call Check_status (status)
+
+      status = nf90_redef (ncidout)
+      call Check_status (status)
+
+      status = nf90_put_att (ncidout, NF90_GLOBAL, att_name, att_value)
+      call Check_status (status)
+
+      status = nf90_enddef (ncidout)
+      call Check_status (status)
+
+      status = nf90_close (ncidout)
+      call Check_status (status)
+
+    end subroutine Add_netcdf_global_att_real32
+
     subroutine Add_netcdf_var_real32_3d (file_name, name_dims, varname, var)
 
       use netcdf
@@ -220,6 +322,91 @@
       call Check_status (status)
 
     end subroutine Create_netcdf_file
+
+    subroutine Get_netcdf_att_char (file_name, var_name, att_name, att_value)
+
+      use netcdf
+
+      implicit none
+
+      character (len = *), intent (in) :: file_name, var_name, att_name
+      character (len = *), intent (out) :: att_value
+
+      integer :: status, ncid, varid
+
+
+      status = nf90_open (trim (file_name), NF90_NOWRITE, ncid)
+      call Check_status (status)
+
+      att_value = ''
+      if (var_name == 'global') then
+        status = nf90_get_att (ncid, NF90_GLOBAL, att_name, att_value)
+        call Check_status (status)
+      else
+        status = nf90_inq_varid (ncid, var_name, varid)
+        call Check_status (status)
+
+        status = nf90_get_att (ncid, varid, att_name, att_value)
+        call Check_status (status)
+      end if
+
+      status = nf90_close (ncid)
+      call Check_status (status)
+
+    end subroutine Get_netcdf_att_char
+
+    subroutine Get_netcdf_var_real32_2d_mpi (file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe, var_name, var2d_local)
+
+        ! Inverse of Add_netcdf_var_real32_2d_mpi: rank 0 does the serial read
+        ! and the global field is scattered to the patch each rank owns. Only
+        ! rank 0 touches the file, mirroring how the writer works.
+
+#ifdef DM_PARALLEL
+      use mpi
+#endif
+      use, intrinsic :: iso_fortran_env, only : REAL32
+
+      implicit none
+
+      integer, intent (in) :: cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe
+      character (len = *), intent (in) :: file_name, var_name
+      real, dimension(ifps:ifpe, jfps:jfpe), intent (out) :: var2d_local
+
+      real (kind = REAL32), dimension (:, :), allocatable :: var2d_file
+      real, dimension(nx, ny) :: var2d
+      integer :: rank, ierr
+      character (len = 256) :: msg
+      logical, parameter :: DEBUG_LOCAL = .false.
+
+
+      if (DEBUG_LOCAL) call Print_message ('Entering Get_netcdf_var_real32_2d_mpi...')
+
+#ifdef DM_PARALLEL
+      call Mpi_comm_rank (cfbm_comm, rank, ierr)
+      if (ierr /= MPI_SUCCESS) call Stop_simulation ('Problems with Mpi_comm_rank ')
+#else
+      rank = 0
+#endif
+
+      if (rank == 0) then
+        call Get_netcdf_var (file_name, var_name, var2d_file)
+        if (size (var2d_file, 1) /= nx .or. size (var2d_file, 2) /= ny) then
+          write (msg, *) 'Variable ' // trim (var_name) // ' in ' // trim (file_name) // &
+              ' has dimensions', size (var2d_file, 1), size (var2d_file, 2), ', expected', nx, ny
+          call Stop_simulation (trim (msg))
+        end if
+        var2d(1:nx, 1:ny) = var2d_file(1:nx, 1:ny)
+      end if
+
+#ifdef DM_PARALLEL
+      call Scatter_var2d (cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe, var2d, var2d_local)
+#else
+      var2d_local(ifps:ifpe, jfps:jfpe) = var2d(1:nx, 1:ny)
+#endif
+
+      if (DEBUG_LOCAL) call Print_message ('Leaving Get_netcdf_var_real32_2d_mpi...')
+
+    end subroutine Get_netcdf_var_real32_2d_mpi
 
     subroutine Get_netcdf_att_int32 (file_name, var_name, att_name, att_value)
 

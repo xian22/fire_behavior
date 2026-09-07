@@ -211,6 +211,10 @@
       integer :: ignited_tile(config_flags%fire_num_ignitions)
 
 
+        ! Nothing to ignite (e.g. a warm-started run): the fire evolves from
+        ! the level set function alone
+      if (config_flags%fire_num_ignitions <= 0) return
+
       ig = 1
       start_time_ig = grid%ignition_lines%start_time(ig)
       end_time_ig  = grid%ignition_lines%end_time(ig)

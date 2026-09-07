@@ -42,7 +42,10 @@
       procedure, public :: Advance_fmc_model => Advance_fmc_model
       procedure, public :: Advance_moisture_classes => Advance_moisture_classes
       procedure, public :: Average_moisture_classes => Average_moisture_classes
+      procedure, public :: Has_restart_state => Has_restart_state_fmc_wrffire
       procedure, public :: Init => Init_fmc_wrffire
+      procedure, public :: Read_restart => Read_restart_fmc_wrffire
+      procedure, public :: Save_restart => Save_restart_fmc_wrffire
     end type fmc_wrffire_t
 
 !    character (len = 80), dimension (MOISTURE_CLASSES) :: moisture_class_name
@@ -63,6 +66,115 @@
                                                        fmc_gc_initialization = [ 2, 2, 2, 2, 3 ]
 
   contains
+
+    function Has_restart_state_fmc_wrffire (this) result (return_value)
+
+        ! Init_fire_components allocates the fmc object unconditionally but only
+        ! calls Init when fmoist_run is set, so the object can exist with no
+        ! arrays behind it. That is the case with nothing to save or restore.
+
+      implicit none
+
+      class (fmc_wrffire_t), intent (in) :: this
+      logical :: return_value
+
+
+      return_value = allocated (this%fmc_gc) .and. allocated (this%fmep)
+
+    end function Has_restart_state_fmc_wrffire
+
+    subroutine Save_restart_fmc_wrffire (this, file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe)
+
+        ! The moisture model's own prognostic state. fmc_g in the output file is
+        ! only a fuel-load-weighted average of fmc_gc and cannot reconstruct it,
+        ! so the classes are written individually. Each class is a 2-D (i,j)
+        ! slice, which keeps this on the existing 2-D MPI write path.
+
+#ifdef DM_PARALLEL
+      use mpi
+#endif
+      use netcdf_mod, only : Add_netcdf_var_mpi, Add_netcdf_global_att
+
+      implicit none
+
+      class (fmc_wrffire_t), intent (in) :: this
+      character (len = *), intent (in) :: file_name
+      integer, intent (in) :: cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe
+
+      character (len = 16) :: var_name
+      integer :: k, rank, ierr
+
+
+#ifdef DM_PARALLEL
+      call Mpi_comm_rank (cfbm_comm, rank, ierr)
+      if (ierr /= MPI_SUCCESS) call Stop_simulation ('Problems with Mpi_comm_rank ')
+#else
+      rank = 0
+#endif
+
+      do k = 1, MOISTURE_CLASSES
+        write (var_name, '(a, i0)') 'fmc_gc_', k
+        call Add_netcdf_var_mpi (file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe, trim (var_name), &
+            this%fmc_gc(ifps:ifpe, k, jfps:jfpe))
+      end do
+
+      do k = 1, NUM_FMEP
+        write (var_name, '(a, i0)') 'fmep_', k
+        call Add_netcdf_var_mpi (file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe, trim (var_name), &
+            this%fmep(ifps:ifpe, k, jfps:jfpe))
+      end do
+
+      if (rank == 0) then
+        call Add_netcdf_global_att (file_name, 'fmc_fmoist_lasttime', this%fmoist_lasttime)
+        call Add_netcdf_global_att (file_name, 'fmc_fmoist_nexttime', this%fmoist_nexttime)
+      end if
+
+    end subroutine Save_restart_fmc_wrffire
+
+    subroutine Read_restart_fmc_wrffire (this, file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe)
+
+        ! Restores the moisture classes saved by Save_restart. Every field is
+        ! required: Init_fmc_wrffire allocates fmc_gc without initialising it,
+        ! and the first advance after a restart takes it as prior state
+        ! (Advance_moisture_classes is only passed initialize = .true. when
+        ! itimestep == 1), so a missing field would be read as uninitialised
+        ! memory rather than falling back to a sane default.
+
+      use netcdf_mod, only : Get_netcdf_var_mpi, Get_netcdf_att, Is_netcdf_var_present
+
+      implicit none
+
+      class (fmc_wrffire_t), intent (in out) :: this
+      character (len = *), intent (in) :: file_name
+      integer, intent (in) :: cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe
+
+      character (len = 16) :: var_name
+      integer :: k
+
+
+      do k = 1, MOISTURE_CLASSES
+        write (var_name, '(a, i0)') 'fmc_gc_', k
+        if (.not. Is_netcdf_var_present (file_name, trim (var_name))) then
+          call Stop_simulation ('Restart file ' // trim (file_name) // ' has no ' // trim (var_name) // &
+              ': it was written by a run without the fuel moisture model, so it cannot restart fmoist_run = .true.')
+        end if
+        call Get_netcdf_var_mpi (file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe, trim (var_name), &
+            this%fmc_gc(ifps:ifpe, k, jfps:jfpe))
+      end do
+
+      do k = 1, NUM_FMEP
+        write (var_name, '(a, i0)') 'fmep_', k
+        if (.not. Is_netcdf_var_present (file_name, trim (var_name))) then
+          call Stop_simulation ('Restart file ' // trim (file_name) // ' has no ' // trim (var_name))
+        end if
+        call Get_netcdf_var_mpi (file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe, trim (var_name), &
+            this%fmep(ifps:ifpe, k, jfps:jfpe))
+      end do
+
+      call Get_netcdf_att (file_name, 'global', 'fmc_fmoist_lasttime', this%fmoist_lasttime)
+      call Get_netcdf_att (file_name, 'global', 'fmc_fmoist_nexttime', this%fmoist_nexttime)
+
+    end subroutine Read_restart_fmc_wrffire
 
     subroutine Init_fmc_wrffire (this, fuels, fuelmc_g, fuelmc_g_live, ifms, ifme, jfms, jfme, itimestep, dt)
 

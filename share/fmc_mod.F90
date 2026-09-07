@@ -14,7 +14,10 @@
     type, abstract :: fmc_t
     contains
       procedure (Advance_fmc_model), deferred :: Advance_fmc_model
+      procedure (Has_restart_state), deferred :: Has_restart_state
       procedure (Init), deferred :: Init
+      procedure (Read_restart), deferred :: Read_restart
+      procedure (Save_restart), deferred :: Save_restart
     end type fmc_t
 
     abstract interface
@@ -25,6 +28,26 @@
         real, intent (in) :: fuelmc_g, fuelmc_g_live, dt
         integer, intent (in) :: ifms, ifme, jfms, jfme, itimestep
       end subroutine Init
+
+      function Has_restart_state (this) result (return_value)
+        import :: fmc_t
+        class (fmc_t), intent (in) :: this
+        logical :: return_value
+      end function Has_restart_state
+
+      subroutine Read_restart (this, file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe)
+        import :: fmc_t
+        class (fmc_t), intent (in out) :: this
+        character (len = *), intent (in) :: file_name
+        integer, intent (in) :: cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe
+      end subroutine Read_restart
+
+      subroutine Save_restart (this, file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe)
+        import :: fmc_t
+        class (fmc_t), intent (in) :: this
+        character (len = *), intent (in) :: file_name
+        integer, intent (in) :: cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe
+      end subroutine Save_restart
 
       subroutine Advance_fmc_model (this, fmoist_freq, fmoist_dt, itimestep, dt, ifms, ifme, jfms, jfme, i_start, i_end, &
             j_start, j_end, num_tiles, fire_rain, fire_t2, fire_q2, fire_psfc, fire_rain_old, fire_t2_old, fire_q2_old, &

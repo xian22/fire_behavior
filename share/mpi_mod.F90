@@ -8,7 +8,7 @@
 
     public :: Calc_tasks_in_x_and_y, Calc_patch_dims, Gather_var2d, Do_halo_exchange, Do_halo_exchange_with_corners, &
         Max_across_mpi_tasks, Sum_across_mpi_tasks, Distribute_var2d, Min_across_mpi_tasks, Convert_mpi_comm_to_f08, &
-        Print_cart_info, topology_dim_order
+        Print_cart_info, Scatter_var2d, topology_dim_order
 
     ! --- Topology Ordering Flag ---
     ! 0 = Default (Fortran order: X is Dim 0, Y is Dim 1)
@@ -695,6 +695,69 @@
 #endif
 
     end subroutine Print_cart_info
+
+    subroutine Scatter_var2d (cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe, var2d_global, var2d_local)
+
+        ! Exact inverse of Gather_var2d: rank 0 holds the global field and each
+        ! rank receives the patch it owns. Every rank reports its own patch
+        ! bounds, so no assumption is made about which rank owns the global
+        ! origin (unlike Distribute_var2d).
+
+#ifdef DM_PARALLEL
+      use mpi_f08
+#endif
+
+      implicit none
+
+      integer, intent (in) :: cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe
+      real, dimension(nx, ny), intent (in) :: var2d_global
+      real, dimension(ifps:ifpe, jfps:jfpe), intent (out) :: var2d_local
+
+      real, dimension(:, :), allocatable :: buf
+      integer :: rank, ierr, ntasks, dst, i_start, j_start, nx_local, ny_local, nxl, nyl
+
+      integer, dimension(4) :: metadata
+#ifdef DM_PARALLEL
+      type(MPI_Comm) :: cfbm_comm_f08
+#endif
+
+
+#ifdef DM_PARALLEL
+      call Convert_mpi_comm_to_f08 (cfbm_comm, cfbm_comm_f08)
+
+      call Mpi_comm_size (cfbm_comm_f08, ntasks, ierr)
+      call Mpi_comm_rank (cfbm_comm_f08, rank, ierr)
+
+      nx_local = ifpe - ifps + 1
+      ny_local = jfpe - jfps + 1
+      if (rank /= 0) then
+        metadata = [ifps, jfps, nx_local, ny_local]
+        call Mpi_Send (metadata, 4, MPI_INTEGER, 0, 200, cfbm_comm_f08, ierr)
+        call Mpi_Recv (var2d_local, nx_local * ny_local, MPI_REAL, 0, 100, cfbm_comm_f08, MPI_STATUS_IGNORE, ierr)
+      else
+          ! Rank 0 takes its own patch
+        var2d_local(ifps:ifpe, jfps:jfpe) = var2d_global(ifps:ifpe, jfps:jfpe)
+
+          ! Send each other rank the patch it asks for
+        do dst = 1, ntasks - 1
+          call Mpi_Recv (metadata, 4, MPI_INTEGER, dst, 200, cfbm_comm_f08, MPI_STATUS_IGNORE, ierr)
+          i_start = metadata(1)
+          j_start = metadata(2)
+          nxl = metadata(3)
+          nyl = metadata(4)
+          allocate (buf(nxl, nyl))
+
+          buf = var2d_global(i_start:i_start + nxl - 1, j_start:j_start + nyl - 1)
+          call Mpi_Send (buf, nxl * nyl, MPI_REAL, dst, 100, cfbm_comm_f08, ierr)
+
+          deallocate (buf)
+        end do
+      end if
+#else
+      var2d_local(ifps:ifpe, jfps:jfpe) = var2d_global(1:nx, 1:ny)
+#endif
+
+    end subroutine Scatter_var2d
 
     subroutine Sum_across_mpi_tasks (local_sum, cart_comm, global_sum)
 

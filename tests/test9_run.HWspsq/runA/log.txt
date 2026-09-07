@@ -1,0 +1,18 @@
+
+Program received signal SIGSEGV: Segmentation fault - invalid memory reference.
+
+Backtrace for this error:
+#0  0x7f47414218c2 in ???
+#1  0x7f4741420a55 in ???
+#2  0x7f474117a04f in ???
+	at ./signal/../sysdeps/unix/sysv/linux/x86_64/libc_sigaction.c:0
+#3  0x7f47412ab749 in __memmove_avx512_unaligned_erms
+	at ../sysdeps/x86_64/multiarch/memmove-vec-unaligned-erms.S:273
+#4  0x564019e99835 in __fmc_wrffire_mod_MOD_save_restart_fmc_wrffire
+	at /home/christian/jedi-force/jedi-bundle/fire_behavior/physics/fmc_wrffire_mod.F90:101
+#5  0x564019e71550 in __state_mod_MOD_save_state
+	at /home/christian/jedi-force/jedi-bundle/fire_behavior/state/state_mod.F90:1206
+#6  0x564019e6dac6 in fire_behavior
+	at /home/christian/jedi-force/jedi-bundle/fire_behavior/driver/fire_behavior.F90:75
+#7  0x564019e6d52e in main
+	at /home/christian/jedi-force/jedi-bundle/fire_behavior/driver/fire_behavior.F90:6

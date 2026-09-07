@@ -1,7 +1,7 @@
   module ignition_line_mod
 
     use namelist_mod, only: namelist_t, FIRE_MAX_IGNITIONS_IN_NAMELIST
-    use stderrout_mod, only: Stop_simulation
+    use stderrout_mod, only: Stop_simulation, Print_message
 
     implicit none
 
@@ -180,7 +180,10 @@
 
 
       n_ignitions = config_flags%fire_num_ignitions
-      if (n_ignitions <= 0) call Stop_simulation ('Not enough ignitions set')
+        ! Zero ignitions is valid for warm-started or perimeter-initialized
+        ! runs where the fire already exists in the level set function
+      if (n_ignitions < 0) call Stop_simulation ('fire_num_ignitions must be >= 0')
+      if (n_ignitions == 0) call Print_message ('No ignition lines set: the fire evolves from the initial level set only')
       if (n_ignitions > FIRE_MAX_IGNITIONS_IN_NAMELIST) call Stop_simulation ('FIRE_MAX_IGNITIONS_IN_NAMELIST too small')
 
       allocate (this%start_x(n_ignitions))

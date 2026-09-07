@@ -10,7 +10,8 @@
     use geogrid_mod, only : geogrid_t
     use ignition_line_mod, only : ignition_line_t
     use namelist_mod, only : namelist_t
-    use netcdf_mod, only : Create_netcdf_file, Add_netcdf_dim, Add_netcdf_var, Add_netcdf_var_mpi, NAME_DIM_X, NAME_DIM_Y
+    use netcdf_mod, only : Create_netcdf_file, Add_netcdf_dim, Add_netcdf_var, Add_netcdf_var_mpi, Add_netcdf_global_att, &
+        Get_netcdf_var_mpi, Get_netcdf_att, Is_netcdf_var_present, Is_netcdf_file_present, NAME_DIM_X, NAME_DIM_Y
     use proj_lc_mod, only : proj_lc_t
     use ros_mod, only : ros_t
     use stderrout_mod, only : Stop_simulation, Print_message
@@ -22,7 +23,11 @@
 
     private
 
-    public :: state_fire_t, N_POINTS_IN_HALO
+    public :: state_fire_t, N_POINTS_IN_HALO, RESTART_FORMAT_VERSION
+
+      ! Bumped whenever the set of fields or attributes a restart file must
+      ! carry changes. Read_state refuses versions it does not know.
+    integer, parameter :: RESTART_FORMAT_VERSION = 1
 
     integer, parameter :: N_POINTS_IN_HALO = 5, N_DIMS = 2
     logical, dimension(2), parameter :: PERIODS = [ .false., .false. ]
@@ -128,6 +133,8 @@
       procedure :: Init_tiles_in_wrf => Init_tiles_in_wrf
       procedure :: Interpolate_vars_atm_to_fire => Interpolate_vars_atm_to_fire
       procedure, public :: Print => Print_domain ! private
+      procedure, public :: Read_state => Read_state
+      procedure, public :: Read_state_fmc => Read_state_fmc
       procedure, public :: Print_tiles => Print_tiles
       procedure, public :: Save_state => Save_state
       procedure, public :: Set_vars_to_default => Set_vars_to_default
@@ -894,6 +901,192 @@
 
     end subroutine Print_tiles
 
+    subroutine Read_state (this, config_flags, file_name)
+
+        ! Warm start: restore the prognostic fire state and the model clock from
+        ! a file written by Save_state.
+        !
+        ! The namelist start time stays the ORIGINAL simulation start, so that
+        ! ignition schedules -- which are expressed relative to that start --
+        ! remain valid across the restart. The current time comes from the file.
+        !
+        ! Must be called after Initialization (which allocates the arrays and
+        ! sets the patch bounds) and before Init_fire_components (which
+        ! extrapolates lfn and tign_g into the halos and sets the rate-of-spread
+        ! parameters from fmc_g). The moisture model's own state is restored
+        ! separately by Read_state_fmc, because the object does not exist until
+        ! Init_fire_components has run.
+
+      implicit none
+
+      class (state_fire_t), intent (in out) :: this
+      type (namelist_t), intent (in) :: config_flags
+      character (len = *), intent (in) :: file_name
+
+      character (len = 19) :: simulation_start, datetime_str
+      character (len = 256) :: msg
+      integer :: version, itimestep_file, nx_file, ny_file
+      real :: dt_file, frac
+
+
+      call Is_netcdf_file_present (file_name)
+
+      call Get_netcdf_att (file_name, 'global', 'restart_format_version', version)
+      if (version /= RESTART_FORMAT_VERSION) then
+        write (msg, *) 'Restart file ', trim (file_name), ' has format version', version, &
+            ' but this build understands version', RESTART_FORMAT_VERSION
+        call Stop_simulation (trim (msg))
+      end if
+
+        ! The file must belong to the same simulation and the same grid
+      call Get_netcdf_att (file_name, 'global', 'simulation_start', simulation_start)
+      if (simulation_start /= this%datetime_start%datetime) then
+        call Stop_simulation ('Restart file simulation_start ' // simulation_start // &
+            ' does not match the namelist start time ' // this%datetime_start%datetime // &
+            '. The namelist start must stay the original simulation start.')
+      end if
+
+      call Get_netcdf_att (file_name, 'global', 'nx', nx_file)
+      call Get_netcdf_att (file_name, 'global', 'ny', ny_file)
+      if (nx_file /= this%nx .or. ny_file /= this%ny) then
+        write (msg, *) 'Restart file grid is', nx_file, ny_file, ' but this run is', this%nx, this%ny
+        call Stop_simulation (trim (msg))
+      end if
+
+      call Get_netcdf_att (file_name, 'global', 'dt', dt_file)
+      if (abs (dt_file - this%dt) > 1.0e-6) then
+        write (msg, *) 'Restart file was written with dt =', dt_file, ' but this run uses dt =', this%dt
+        call Stop_simulation (trim (msg))
+      end if
+
+        ! Clock. itimestep is the authority; the datetime stamps are restored
+        ! verbatim so the output and atmospheric cadences keep their phase.
+      call Get_netcdf_att (file_name, 'global', 'itimestep', itimestep_file)
+      this%itimestep = itimestep_file
+
+      call Get_netcdf_att (file_name, 'global', 'datetime_now', datetime_str)
+      call Get_netcdf_att (file_name, 'global', 'datetime_now_frac', frac)
+      this%datetime_now%datetime = datetime_str
+      this%datetime_now%fractional_seconds = frac
+
+      call Get_netcdf_att (file_name, 'global', 'datetime_next_atm_update', datetime_str)
+      call Get_netcdf_att (file_name, 'global', 'datetime_next_atm_update_frac', frac)
+      this%datetime_next_atm_update%datetime = datetime_str
+      this%datetime_next_atm_update%fractional_seconds = frac
+
+      call Get_netcdf_att (file_name, 'global', 'datetime_next_output', datetime_str)
+      call Get_netcdf_att (file_name, 'global', 'datetime_next_output_frac', frac)
+      this%datetime_next_output%datetime = datetime_str
+      this%datetime_next_output%fractional_seconds = frac
+
+        ! Save_state runs from Handle_output BEFORE next_output is advanced, so
+        ! a checkpoint always records next_output == now. Step it on, or the
+        ! restarted run would write the same time twice.
+      if (this%datetime_next_output == this%datetime_now) then
+        call this%datetime_next_output%Add_seconds (config_flags%interval_output)
+      end if
+
+        ! Prognostic and carried-over fields. All are required: several of them
+        ! are never set by Set_vars_to_default, so "missing, keep the default"
+        ! would silently hand the model uninitialised memory.
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'lfn', this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'lfn_hist', this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'tign_g', this%tign_g(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fuel_frac', this%fuel_frac(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_area', this%fire_area(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fmc_g', this%fmc_g(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'uf', this%uf(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'vf', this%vf(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fgrnhfx', this%fgrnhfx(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fgrnqfx', this%fgrnqfx(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'emis_smoke', this%emis_smoke(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_t2', this%fire_t2(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_q2', this%fire_q2(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_psfc', this%fire_psfc(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_rain', this%fire_rain(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_rh_fire', this%fire_rh_fire(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_psfc_old', this%fire_psfc_old(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_rain_old', this%fire_rain_old(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_t2_old', this%fire_t2_old(this%ifps:this%ifpe, this%jfps:this%jfpe))
+      call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
+          'fire_q2_old', this%fire_q2_old(this%ifps:this%ifpe, this%jfps:this%jfpe))
+
+      call Print_message ('Warm start: fire state read from ' // trim (file_name))
+
+    end subroutine Read_state
+
+    subroutine Read_state_var (file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe, var_name, field)
+
+        ! One restart field, read on rank 0 and scattered to the owning patch.
+
+      implicit none
+
+      character (len = *), intent (in) :: file_name, var_name
+      integer, intent (in) :: cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe
+      real, dimension (ifps:ifpe, jfps:jfpe), intent (out) :: field
+
+
+      if (.not. Is_netcdf_var_present (file_name, var_name)) then
+        call Stop_simulation ('Variable ' // trim (var_name) // ' is missing from restart file ' // trim (file_name))
+      end if
+
+      call Get_netcdf_var_mpi (file_name, cfbm_comm, nx, ny, ifps, ifpe, jfps, jfpe, var_name, field)
+
+    end subroutine Read_state_var
+
+    subroutine Read_state_fmc (this, config_flags, file_name)
+
+        ! Second half of the warm start, run after Init_fire_components has
+        ! allocated the moisture model. Init_fmc_wrffire allocates fmc_gc
+        ! without initialising it and the first advance after a restart uses it
+        ! as prior state (Advance_moisture_classes is only told to initialise
+        ! when itimestep == 1), so without this the model would evolve moisture
+        ! from uninitialised memory.
+
+      implicit none
+
+      class (state_fire_t), intent (in out) :: this
+      type (namelist_t), intent (in) :: config_flags
+      character (len = *), intent (in) :: file_name
+
+      integer :: has_fmc
+
+
+      if (.not. config_flags%fmoist_run) return
+      if (.not. allocated (this%fmc_param)) return
+
+      call Get_netcdf_att (file_name, 'global', 'has_fmc_state', has_fmc)
+      if (has_fmc == 0) then
+        call Stop_simulation ('Restart file ' // trim (file_name) // ' carries no fuel moisture state, so it cannot ' // &
+            'restart a run with fmoist_run = .true. Rerun the parent simulation with the moisture model on.')
+      end if
+
+      call this%fmc_param%Read_restart (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, &
+          this%jfps, this%jfpe)
+
+      call Print_message ('Warm start: fuel moisture state read from ' // trim (file_name))
+
+    end subroutine Read_state_fmc
+
     subroutine Save_state (this)
 
       implicit none
@@ -902,6 +1095,7 @@
 
       character (len = :), allocatable :: file_output
       integer :: rank, ierr
+      logical :: has_fmc_state
       logical, parameter :: DEBUG_LOCAL = .false.
 
 
@@ -980,6 +1174,63 @@
 
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'nfuel_cat', &
           this%nfuel_cat(this%ifps:this%ifpe, this%jfps:this%jfpe))
+
+        ! Fields a warm start needs that the diagnostic output does not already
+        ! carry. tign_g, lfn_hist and the previous-step atmospheric fields are
+        ! never touched by Set_vars_to_default, so a restart cannot reconstruct
+        ! them and has to read them back.
+      call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'tign_g', &
+          this%tign_g(this%ifps:this%ifpe, this%jfps:this%jfpe))
+
+      call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'lfn_hist', &
+          this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe))
+
+      call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fire_psfc_old', &
+          this%fire_psfc_old(this%ifps:this%ifpe, this%jfps:this%jfpe))
+
+      call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fire_rain_old', &
+          this%fire_rain_old(this%ifps:this%ifpe, this%jfps:this%jfpe))
+
+      call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fire_t2_old', &
+          this%fire_t2_old(this%ifps:this%ifpe, this%jfps:this%jfpe))
+
+      call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fire_q2_old', &
+          this%fire_q2_old(this%ifps:this%ifpe, this%jfps:this%jfpe))
+
+      call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'fire_rh_fire', &
+          this%fire_rh_fire(this%ifps:this%ifpe, this%jfps:this%jfpe))
+
+        ! The moisture model keeps its own prognostic state (the individual
+        ! moisture classes); fmc_g alone is only their weighted average.
+      has_fmc_state = .false.
+      if (allocated (this%fmc_param)) has_fmc_state = this%fmc_param%Has_restart_state ()
+      if (has_fmc_state) then
+        call this%fmc_param%Save_restart (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, &
+            this%jfps, this%jfpe)
+      end if
+
+        ! Time bookkeeping. itimestep is the authority: the output, moisture and
+        ! ignition cadences are all driven by it. The datetime stamps are stored
+        ! verbatim so the scheduler phase is restored exactly rather than being
+        ! rebuilt as "now + interval", which is only equivalent when the output
+        ! and atmospheric schedules happen to coincide.
+      if (rank == 0) then
+        call Add_netcdf_global_att (file_output, 'restart_format_version', RESTART_FORMAT_VERSION)
+        call Add_netcdf_global_att (file_output, 'simulation_start', this%datetime_start%datetime)
+        call Add_netcdf_global_att (file_output, 'itimestep', this%itimestep)
+        call Add_netcdf_global_att (file_output, 'dt', this%dt)
+        call Add_netcdf_global_att (file_output, 'elapsed_seconds', real (this%itimestep) * this%dt)
+        call Add_netcdf_global_att (file_output, 'nx', this%nx)
+        call Add_netcdf_global_att (file_output, 'ny', this%ny)
+        call Add_netcdf_global_att (file_output, 'has_fmc_state', merge (1, 0, has_fmc_state))
+
+        call Add_netcdf_global_att (file_output, 'datetime_now', this%datetime_now%datetime)
+        call Add_netcdf_global_att (file_output, 'datetime_now_frac', this%datetime_now%fractional_seconds)
+        call Add_netcdf_global_att (file_output, 'datetime_next_output', this%datetime_next_output%datetime)
+        call Add_netcdf_global_att (file_output, 'datetime_next_output_frac', this%datetime_next_output%fractional_seconds)
+        call Add_netcdf_global_att (file_output, 'datetime_next_atm_update', this%datetime_next_atm_update%datetime)
+        call Add_netcdf_global_att (file_output, 'datetime_next_atm_update_frac', this%datetime_next_atm_update%fractional_seconds)
+      end if
 
       if (this%output_level > 0) then
           call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'grad_norm_ls', &
