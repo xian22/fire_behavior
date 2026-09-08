@@ -39,6 +39,10 @@
       real :: dx = 200.0 , dy = 200.0
       real :: dt = 2.0              ! "TEMPORAL RESOLUTION"      "SECONDS"
       integer :: itimestep = 0
+        ! Whether this run stages an observed perimeter in lfn_hist. Recorded in
+        ! the restart file: lfn_hist means different things in the two modes, so a
+        ! checkpoint must not be continued with the flag flipped.
+      logical :: is_real_perim = .false.
       integer :: num_tiles = 1
       type (datetime_t) :: datetime_start, datetime_end, datetime_now, datetime_next_output, datetime_next_atm_update
 
@@ -925,7 +929,7 @@
 
       character (len = 19) :: simulation_start, datetime_str
       character (len = 256) :: msg
-      integer :: version, itimestep_file, nx_file, ny_file
+      integer :: version, itimestep_file, nx_file, ny_file, perim_file
       real :: dt_file, frac
 
 
@@ -951,6 +955,17 @@
       if (nx_file /= this%nx .or. ny_file /= this%ny) then
         write (msg, *) 'Restart file grid is', nx_file, ny_file, ' but this run is', this%nx, this%ny
         call Stop_simulation (trim (msg))
+      end if
+
+        ! lfn_hist stages an observed perimeter in one mode and holds the
+        ! empty-fire sentinel in the other, so continuing a checkpoint with the
+        ! flag flipped would either discard the geogrid perimeter or promote a
+        ! sentinel into lfn.
+      call Get_netcdf_att (file_name, 'global', 'fire_is_real_perim', perim_file)
+      if ((perim_file /= 0) .neqv. config_flags%fire_is_real_perim) then
+        call Stop_simulation ('Restart file was written with fire_is_real_perim = ' // &
+            trim (merge ('.true. ', '.false.', perim_file /= 0)) // ' but this run sets the opposite. ' // &
+            'lfn_hist is not interchangeable between the two modes.')
       end if
 
       call Get_netcdf_att (file_name, 'global', 'dt', dt_file)
@@ -986,9 +1001,9 @@
         call this%datetime_next_output%Add_seconds (config_flags%interval_output)
       end if
 
-        ! Prognostic and carried-over fields. All are required: several of them
-        ! are never set by Set_vars_to_default, so "missing, keep the default"
-        ! would silently hand the model uninitialised memory.
+        ! Prognostic and carried-over fields, all required. Treating any of
+        ! them as optional would mean continuing from a cold-start default
+        ! rather than from the state the parent run actually had.
       call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
           'lfn', this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe))
       call Read_state_var (file_name, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, &
@@ -1176,9 +1191,9 @@
           this%nfuel_cat(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
         ! Fields a warm start needs that the diagnostic output does not already
-        ! carry. tign_g, lfn_hist and the previous-step atmospheric fields are
-        ! never touched by Set_vars_to_default, so a restart cannot reconstruct
-        ! them and has to read them back.
+        ! carry: the ignition-time field, the staged perimeter, and the
+        ! previous-step atmospheric values the moisture model differences
+        ! against. None of them can be reconstructed from the others.
       call Add_netcdf_var_mpi (file_output, this%cfbm_comm, this%nx, this%ny, this%ifps, this%ifpe, this%jfps, this%jfpe, 'tign_g', &
           this%tign_g(this%ifps:this%ifpe, this%jfps:this%jfpe))
 
@@ -1223,6 +1238,7 @@
         call Add_netcdf_global_att (file_output, 'nx', this%nx)
         call Add_netcdf_global_att (file_output, 'ny', this%ny)
         call Add_netcdf_global_att (file_output, 'has_fmc_state', merge (1, 0, has_fmc_state))
+        call Add_netcdf_global_att (file_output, 'fire_is_real_perim', merge (1, 0, this%is_real_perim))
 
         call Add_netcdf_global_att (file_output, 'datetime_now', this%datetime_now%datetime)
         call Add_netcdf_global_att (file_output, 'datetime_now_frac', this%datetime_now%fractional_seconds)
@@ -1285,6 +1301,8 @@
       class (state_fire_t), intent (in out) :: this
       type (namelist_t), intent (in) :: config_flags
 
+      real :: no_fire_lfn
+
 
       if (config_flags%ideal_opt == 1) then
         this%uf(this%ifps:this%ifpe, this%jfps:this%jfpe) = config_flags%zonal_wind
@@ -1294,15 +1312,23 @@
         this%vf = 0.0
       end if
       this%fmc_g = config_flags%fuelmc_g
-        ! Init lfn more than the largest domain side
-      this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe) = 2.0 * &
-          max ((this%ifde - this%ifds + 1) * this%dx, (this%jfde - this%jfds + 1) * this%dy)
-        ! Same for lfn_hist. It is only read back when fire_is_real_perim is
-        ! set, and is overwritten from the geogrid perimeter in that case, but
-        ! leaving it allocated-and-never-assigned means Save_state writes
-        ! uninitialised memory to every output file (NaN under MPI).
-      this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe) = 2.0 * &
-          max ((this%ifde - this%ifds + 1) * this%dx, (this%jfde - this%jfds + 1) * this%dy)
+        ! The empty-fire sentinel: further outside than any point of the domain
+        ! can be, so the level set has no zero contour and no fire exists.
+      this%is_real_perim = config_flags%fire_is_real_perim
+
+      no_fire_lfn = 2.0 * max ((this%ifde - this%ifds + 1) * this%dx, (this%jfde - this%jfds + 1) * this%dy)
+
+      this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe) = no_fire_lfn
+
+        ! lfn_hist stages an observed fire perimeter, which Ignite_fire copies
+        ! into lfn at the scheduled ignition time when fire_is_real_perim is
+        ! set. With no perimeter supplied there is no meaningful value for it,
+        ! so it gets the same empty-fire sentinel. A perimeter run overwrites
+        ! the owned patch from the geogrid further down.
+        ! The whole allocated array is set, halo included: nothing else ever
+        ! fills lfn_hist's halo, and leaving any of it undefined is what let
+        ! Save_state emit uninitialised memory once the field was serialised.
+      this%lfn_hist = no_fire_lfn
         ! Init tign_g a bit into the future
       this%tign_g(this%ifps:this%ifpe, this%jfps:this%jfpe) = epsilon (this%tign_g)
 

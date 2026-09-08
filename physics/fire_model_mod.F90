@@ -211,8 +211,10 @@
       integer :: ignited_tile(config_flags%fire_num_ignitions)
 
 
-        ! Nothing to ignite (e.g. a warm-started run): the fire evolves from
-        ! the level set function alone
+        ! Nothing to ignite: a warm-started run continues from the level set
+        ! it restored. Note this returns before the perimeter branch below, so
+        ! it also means a real-perimeter run still needs an ignition line --
+        ! that is what schedules when the staged perimeter enters lfn.
       if (config_flags%fire_num_ignitions <= 0) return
 
       ig = 1

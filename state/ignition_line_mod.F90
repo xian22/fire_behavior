@@ -180,8 +180,10 @@
 
 
       n_ignitions = config_flags%fire_num_ignitions
-        ! Zero ignitions is valid for warm-started or perimeter-initialized
-        ! runs where the fire already exists in the level set function
+        ! Zero ignitions is valid for a warm-started run, whose fire already
+        ! exists in the restored level set function. A real-perimeter run is
+        ! not in that category: it still needs an ignition line to schedule
+        ! when the staged perimeter is copied into lfn.
       if (n_ignitions < 0) call Stop_simulation ('fire_num_ignitions must be >= 0')
       if (n_ignitions == 0) call Print_message ('No ignition lines set: the fire evolves from the initial level set only')
       if (n_ignitions > FIRE_MAX_IGNITIONS_IN_NAMELIST) call Stop_simulation ('FIRE_MAX_IGNITIONS_IN_NAMELIST too small')

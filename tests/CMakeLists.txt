@@ -11,6 +11,11 @@ add_test(NAME test8
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
+add_test(NAME test_lfn_hist_init
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_lfn_hist_init.s $<TARGET_FILE:fire_behavior.exe>
+         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
 add_test(NAME test9
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test9.s $<TARGET_FILE:fire_behavior.exe> 7
          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -46,6 +51,11 @@ if(DM_PARALLEL)
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     )
   endforeach()
+
+  add_test(NAME test_lfn_hist_init_mpi
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_lfn_hist_init.s $<TARGET_FILE:fire_behavior.exe> 4
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+  )
 
   add_test(NAME test_restart_reject
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_restart_reject.s $<TARGET_FILE:fire_behavior.exe> 4
