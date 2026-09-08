@@ -1297,6 +1297,12 @@
         ! Init lfn more than the largest domain side
       this%lfn(this%ifps:this%ifpe, this%jfps:this%jfpe) = 2.0 * &
           max ((this%ifde - this%ifds + 1) * this%dx, (this%jfde - this%jfds + 1) * this%dy)
+        ! Same for lfn_hist. It is only read back when fire_is_real_perim is
+        ! set, and is overwritten from the geogrid perimeter in that case, but
+        ! leaving it allocated-and-never-assigned means Save_state writes
+        ! uninitialised memory to every output file (NaN under MPI).
+      this%lfn_hist(this%ifps:this%ifpe, this%jfps:this%jfpe) = 2.0 * &
+          max ((this%ifde - this%ifds + 1) * this%dx, (this%jfde - this%jfds + 1) * this%dy)
         ! Init tign_g a bit into the future
       this%tign_g(this%ifps:this%ifpe, this%jfps:this%jfpe) = epsilon (this%tign_g)
 
